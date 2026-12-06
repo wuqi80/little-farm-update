@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="在浏览器里生成小小农场保档升级包。无需安装工具，固件在本机处理。">
+<meta name="color-scheme" content="light">
+<title>小小农场｜保档升级</title>
+<style>
+:root { font: 100%/1.65 system-ui, "Microsoft YaHei", sans-serif; color: #202b24; background: #eef3ec; }
+* { box-sizing: border-box; }
+main { width: min(100% - 2rem, 40rem); margin: 3rem auto; }
+header { margin-bottom: 1.7rem; }
+h1 { font-size: clamp(1.9rem, 7vw, 2.6rem); line-height: 1.2; margin: .3rem 0 .65rem; }
+.brand { color: #386647; font-weight: 750; margin: 0; }
+p { margin: .5rem 0 .85rem; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: .8rem; counter-reset: step; }
+.steps > li { background: #fff; border: 1px solid #c7d3c8; border-radius: .85rem; padding: 1.05rem 1.25rem 1.1rem; counter-increment: step; }
+h2 { margin: 0; display: flex; align-items: center; gap: .6rem; font-size: 1.18rem; }
+h2::before { content: counter(step); color: #185638; background: #dcebdc; border-radius: .4rem; flex: 0 0 1.8rem; line-height: 1.8rem; text-align: center; font-size: .9rem; }
+.button { display: inline-block; padding: .55rem .94rem; font: inherit; font-weight: 700; background: #245d42; border: 1px solid #245d42; border-radius: .46rem; color: white; text-decoration: none; }
+.button:hover { background: #17462e; }
+:focus-visible { outline: 3px solid #1472ad; outline-offset: 4px; }
+input { font: inherit; display: block; width: 100%; margin: .75rem 0; }
+input::file-selector-button { font: inherit; padding: .45rem .7rem; color: #1c4f35; border: 1px solid #8aa494; border-radius: .42rem; background: #ebf4ed; margin-right: .55rem; cursor: pointer; }
+#status { color: #2e5840; }
+#status[data-error] { color: #9a281b; }
+.notice { border-left: .25rem solid #d4a14a; padding: .55rem .8rem; margin: 1rem 0; background: #fff6e1; }
+code { font-size: 1em; font-weight: 800; }
+@media (max-width: 36rem) { main { margin: 1.4rem auto; } }
+</style>
+<main>
+  <header>
+    <p class="brand">小小农场</p>
+    <h1>保档升级</h1>
+    <p>适用于已经安装正式版的小小农场。固件只在浏览器里处理，无需上传文件。</p>
+  </header>
+  <ol class="steps">
+    <li>
+      <h2>从官网下载最新版</h2>
+      <p>下载完整固件，保留原文件名。</p>
+      <a class="button" href="https://ai-passport.folotoy.cn/api/download/community/community-033ce1ce" target="_blank" rel="noopener">下载最新版固件</a>
+    </li>
+    <li>
+      <h2>生成保档升级包</h2>
+      <label for="firmware">选择刚下载的完整固件（.bin）</label>
+      <input id="firmware" type="file" accept=".bin,application/octet-stream">
+      <p id="status" role="status" aria-live="polite" hidden></p>
+      <a id="download" class="button" hidden>下载保档升级包</a>
+      <noscript><p>请开启浏览器的 JavaScript 后重新打开本页。</p></noscript>
+    </li>
+    <li>
+      <h2>写入设备</h2>
+      <p>用电脑的 Chrome 或 Edge 打开官网刷机工具。连接设备，选「选择本地固件」，只添加刚生成的 <strong>update.bin</strong>，把写入地址设为 <code>0x10000</code>，再点击「开始写入」。</p>
+      <p>重启后在「设置 → 关于游戏」查看版本，再确认原来的农场进度。</p>
+      <a class="button" href="https://ai-passport.folotoy.cn/tools/web-flasher/" target="_blank" rel="noopener">打开官网刷机工具</a>
+    </li>
+  </ol>
+  <p class="notice">保留存档时请避开社区「安装最新版」和刷机工具里的「清除设备数据」。</p>
+</main>
+<script>
+"use strict";
+
+const FLASH_SIZE = 0x800000;
+const TABLE_OFFSET = 0x8000;
+const APP_OFFSET = 0x10000;
+const PARTITION_LAYOUT = [
+  [1, 2, 0x9000, 0x6000, "nvs"],
+  [1, 1, 0xf000, 0x1000, "phy_init"],
+  [0, 0, APP_OFFSET, FLASH_SIZE - APP_OFFSET, "factory"]
+];
+
+function containsBytes(bytes, target) {
+  let start = bytes.indexOf(target[0]);
+  while (start !== -1) {
+    if (target.every((value, index) => bytes[start + index] === value)) return true;
+    start = bytes.indexOf(target[0], start + 1);
+  }
+  return false;
+}
+
+async function unpack(buffer) {
+  const fail = message => { throw new Error(message); };
+  if (buffer.byteLength < APP_OFFSET + 256 || buffer.byteLength > FLASH_SIZE) {
+    fail("文件大小不正确。请选择从官网重新下载的完整固件。");
+  }
+  const data = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+  const decoder = new TextDecoder();
+  const textAt = (start, length) => decoder.decode(bytes.subarray(start, start + length)).split("\0")[0];
+
+  for (const [index, [type, subtype, address, size, label]] of PARTITION_LAYOUT.entries()) {
+    const row = TABLE_OFFSET + index * 32;
+    if (data.getUint16(row, true) !== 0x50aa ||
+        data.getUint8(row + 2) !== type ||
+        data.getUint8(row + 3) !== subtype ||
+        data.getUint32(row + 4, true) !== address ||
+        data.getUint32(row + 8, true) !== size ||
+        textAt(row + 12, 16) !== label ||
+        data.getUint32(row + 28, true) !== 0) {
+      fail("固件分区不匹配。请勿用该文件保档升级。");
+    }
+  }
+  if (data.getUint16(TABLE_OFFSET + 96, true) !== 0xebeb ||
+      data.getUint8(APP_OFFSET) !== 0xe9 ||
+      data.getUint16(APP_OFFSET + 12, true) !== 5 ||
+      data.getUint32(APP_OFFSET + 32, true) !== 0xabcd5432 ||
+      textAt(APP_OFFSET + 80, 32) !== "FoloToy-AI-Passport") {
+    fail("未识别到有效的小小农场完整固件。");
+  }
+  const encoder = new TextEncoder();
+  const app = bytes.subarray(APP_OFFSET);
+  if (!containsBytes(app, encoder.encode("little_farm\0")) ||
+      !containsBytes(app, encoder.encode("farm_live\0")) ||
+      containsBytes(app, encoder.encode("测试后台"))) {
+    fail("请使用小小农场正式版固件。");
+  }
+  const version = textAt(APP_OFFSET + 48, 32);
+  if (!/^\d+\.\d+\.\d+$/.test(version)) fail("无法识别正式版版本号。");
+  if (data.getUint8(APP_OFFSET + 23) !== 1 || !globalThis.crypto?.subtle) {
+    fail("无法校验此固件。请使用 HTTPS 页面打开工具，或重新下载固件。");
+  }
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", app.subarray(0, app.length - 32)));
+  if (!digest.every((value, index) => app[app.length - 32 + index] === value)) {
+    fail("固件校验失败。请重新从官网下载。");
+  }
+  return { app, version };
+}
+
+const firmware = document.querySelector("#firmware");
+const status = document.querySelector("#status");
+const download = document.querySelector("#download");
+let downloadUrl;
+let selection = 0;
+
+firmware.addEventListener("change", async () => {
+  const request = ++selection;
+  download.hidden = true;
+  if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+  status.removeAttribute("data-error");
+  status.hidden = !firmware.files.length;
+  if (status.hidden) return;
+  const file = firmware.files[0];
+  status.textContent = "正在校验固件…";
+  try {
+    if (file.size > FLASH_SIZE) throw new Error("文件过大。请选择小小农场的完整固件。");
+    const { app, version } = await unpack(await file.arrayBuffer());
+    if (request !== selection) return;
+    downloadUrl = URL.createObjectURL(new Blob([app], { type: "application/octet-stream" }));
+    download.href = downloadUrl;
+    download.download = `Little-Farm-${version}-update.bin`;
+    status.textContent = `已生成 ${version} 保档升级包。写入地址为 0x10000。`;
+    download.hidden = false;
+  } catch (error) {
+    if (request !== selection) return;
+    status.setAttribute("data-error", "");
+    status.textContent = error.message || "无法读取文件，请重新选择。";
+  }
+});
+</script>
+</html>
